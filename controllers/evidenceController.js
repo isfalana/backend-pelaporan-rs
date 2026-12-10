@@ -1,4 +1,5 @@
 const fs = require('fs/promises');
+const { Op } = require('sequelize');
 const {
   saveEvidenceFile,
   deleteEvidenceFile
@@ -18,10 +19,14 @@ const { sendNotification } = require('../services/notificationService');
 // HELPER: CEK ADMIN
 // ==========================================
 
+// [MODIFIKASI] Kenali ROLE-01, R-01, atau nama role admin
 const isAdmin = (user) => {
+  const roleId = (user?.id_role || '').toUpperCase();
+  const roleName = (user?.role?.nama_role || user?.role || '').toLowerCase();
   return (
-    user?.id_role === 'R-01' ||
-    user?.role?.nama_role === 'Admin'
+    roleId === 'ROLE-01' ||
+    roleId === 'R-01' ||
+    roleName.includes('admin')
   );
 };
 
@@ -101,7 +106,7 @@ exports.uploadEvidence = async (req, res) => {
   let uploadedFilePath = null;
 
   try {
-    const { id_laporan, id_detail_tindakan } = req.body;
+    const { id_laporan, id_detail_tindakan, evidence_type } = req.body;
     const actorId = req.user?.id_nik;
     const file = req.file;
 
@@ -190,6 +195,22 @@ exports.uploadEvidence = async (req, res) => {
       }
     }
 
+    // [MODIFIKASI] Tentukan evidence_type ('LAPORAN' vs 'TINDAKAN') secara eksplisit
+    let resolvedEvidenceType = null;
+    const rawEvType = String(evidence_type || '').trim().toUpperCase();
+    if (hasAction || rawEvType === 'TINDAKAN') {
+      resolvedEvidenceType = 'TINDAKAN';
+    } else if (rawEvType === 'LAPORAN') {
+      resolvedEvidenceType = 'LAPORAN';
+    } else if (reportId) {
+      const lapRow = await Laporan.findByPk(reportId, {
+        attributes: ['id_nik_pelapor'],
+        transaction
+      });
+      resolvedEvidenceType =
+        lapRow && lapRow.id_nik_pelapor === actorId ? 'LAPORAN' : 'TINDAKAN';
+    }
+
     // Simpan informasi file melalui evidence service.
     const fileInfo = await saveEvidenceFile(file);
 
@@ -202,7 +223,8 @@ exports.uploadEvidence = async (req, res) => {
       stored_name: fileInfo.stored_name,
       file_path: fileInfo.file_path,
       mime_type: file.detectedMimeType,
-      file_size: file.size
+      file_size: file.size,
+      evidence_type: resolvedEvidenceType
     }, { transaction });
 
     await createHistory({
@@ -357,27 +379,42 @@ exports.getEvidenceFile = async (req, res) => {
   }
 };
 
-// [MODIFIKASI] Ambil file fisik evidence langsung berdasarkan ID Laporan (fallback cerdas bila ID evidence belum terpetakan di client)
+// [MODIFIKASI] Ambil file fisik evidence langsung berdasarkan ID Laporan dan pisahkan bukti laporan vs bukti tindakan
 exports.getEvidenceFileByLaporan = async (req, res) => {
   try {
     const { id_laporan } = req.params;
     const isTindakan = req.query.tindakan === 'true' || req.query.type === 'tindakan';
 
-    let whereClause = { id_laporan };
+    let evidence = null;
     if (isTindakan) {
-      whereClause.id_detail_tindakan = { [require('sequelize').Op.ne]: null };
-    }
-
-    let evidence = await Evidence.findOne({
-      where: whereClause,
-      order: [['created_at', isTindakan ? 'DESC' : 'ASC']]
-    });
-
-    if (!evidence && isTindakan) {
       evidence = await Evidence.findOne({
-        where: { id_laporan },
+        where: {
+          id_laporan,
+          [Op.or]: [
+            { evidence_type: 'TINDAKAN' },
+            { id_detail_tindakan: { [Op.ne]: null } }
+          ]
+        },
         order: [['created_at', 'DESC']]
       });
+    } else {
+      evidence = await Evidence.findOne({
+        where: {
+          id_laporan,
+          evidence_type: 'LAPORAN'
+        },
+        order: [['created_at', 'DESC']]
+      });
+      if (!evidence) {
+        evidence = await Evidence.findOne({
+          where: {
+            id_laporan,
+            id_detail_tindakan: null,
+            evidence_type: null
+          },
+          order: [['created_at', 'ASC']]
+        });
+      }
     }
 
     if (!evidence) {

@@ -2,11 +2,11 @@
 
 module.exports = (sequelize, DataTypes) => {
   const Laporan = sequelize.define('Laporan', {
+    // [MODIFIKASI] id_laporan menggunakan format string lap{N}-{DDMMYYYY}
     id_laporan: {
-      type: DataTypes.UUID,
+      type: DataTypes.STRING(50),
       allowNull: false,
-      primaryKey: true,
-      defaultValue: DataTypes.UUIDV4
+      primaryKey: true
     },
     nomor_laporan: {
       type: DataTypes.STRING(50),
@@ -91,6 +91,25 @@ module.exports = (sequelize, DataTypes) => {
     },
     bukti_tindakan: {
       type: DataTypes.TEXT,
+      allowNull: true
+    },
+    // [MODIFIKASI] Status keterlambatan submit tindakan awal (boolean) & waktu submit awal
+    is_terlambat: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false
+    },
+    first_submitted_at: {
+      type: DataTypes.DATE,
+      allowNull: true
+    },
+    // [MODIFIKASI] Sinkronisasi tanggal mulai tindak lanjut & tanggal selesai laporan ke database
+    tgl_mulai_tindakan: {
+      type: DataTypes.DATE,
+      allowNull: true
+    },
+    tgl_selesai: {
+      type: DataTypes.DATE,
       allowNull: true
     }
   }, {

@@ -9,8 +9,9 @@ module.exports = (sequelize, DataTypes) => {
       primaryKey: true,
       defaultValue: DataTypes.UUIDV4
     },
+    // [MODIFIKASI] Selaras dengan id_laporan bertipe STRING(50)
     id_laporan: {
-      type: DataTypes.UUID,
+      type: DataTypes.STRING(50),
       allowNull: true
     },
     id_detail_tindakan: {
@@ -41,6 +42,11 @@ module.exports = (sequelize, DataTypes) => {
     file_size: {
       type: DataTypes.BIGINT,
       allowNull: false
+    },
+    // [MODIFIKASI] Pembeda bukti pelapor ('LAPORAN') vs bukti tindak lanjut PIC ('TINDAKAN')
+    evidence_type: {
+      type: DataTypes.STRING(20),
+      allowNull: true
     }
   }, {
     tableName: 'evidence',

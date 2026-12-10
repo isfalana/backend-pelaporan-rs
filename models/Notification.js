@@ -13,8 +13,9 @@ module.exports = (sequelize, DataTypes) => {
       type: DataTypes.STRING(50),
       allowNull: false
     },
+    // [MODIFIKASI] Selaras dengan id_laporan bertipe STRING(50)
     id_laporan: {
-      type: DataTypes.UUID,
+      type: DataTypes.STRING(50),
       allowNull: true
     },
     title: {

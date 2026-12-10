@@ -17,8 +17,10 @@ const {
   sequelize
 } = require('../models');
 
-// [MODIFIKASI] Import service terpusat notifikasi
+// [MODIFIKASI] Import service terpusat notifikasi, scheduler H-1, dan helper status terlambat
 const { sendNotification } = require('../services/notificationService');
+const { sendH1DeadlineReminders } = require('../services/deadlineScheduler');
+const { isSubmitLate, recordInitialSubmitIfNeeded, syncOverdueReports } = require('../utils/lateStatus.util');
 
 let admin;
 
@@ -60,11 +62,17 @@ const formatToDateOnly = (val) => {
   return val;
 };
 
+// [MODIFIKASI] Kenali ROLE-01, R-01, ADMIN, atau nama role admin
 const isAdmin = (user) => {
   if (!user) return false;
   const roleName = (user.role || '').toLowerCase();
   const roleId = (user.id_role || '').toUpperCase();
-  return roleId === 'R-01' || roleId === 'ADMIN' || roleName.includes('admin');
+  return (
+    roleId === 'ROLE-01' ||
+    roleId === 'R-01' ||
+    roleId === 'ADMIN' ||
+    roleName.includes('admin')
+  );
 };
 
 const getLaporanIncludes = () => [
@@ -330,31 +338,53 @@ const enrichHistoryWithPicNames = async (laporanData) => {
       }
     }
 
-    // [MODIFIKASI] Tetapkan bukti_url dan bukti_tindakan_url dari relasi evidence
+    // [MODIFIKASI] Pisahkan evidence Pelapor ('LAPORAN') dan evidence Tindak Lanjut ('TINDAKAN') berdasarkan evidence_type
     const evidences = item.evidence || item.dataValues?.evidence;
     if (Array.isArray(evidences) && evidences.length > 0) {
-      const firstEv = evidences[0];
-      const evId = firstEv.id_evidence;
-      const evName = firstEv.original_name || firstEv.stored_name;
-      const bUrl = `/api/evidence/file/${evId}`;
+      let reportEv = null;
+      let actEv = null;
 
-      if (item.setDataValue) {
-        item.setDataValue('bukti_url', bUrl);
-        item.setDataValue('id_evidence', evId);
-        if (!item.dataValues?.bukti) item.setDataValue('bukti', evName);
-      }
-      item.bukti_url = bUrl;
-      item.id_evidence = evId;
-      if (!item.bukti) item.bukti = evName;
-      if (item.dataValues) {
-        item.dataValues.bukti_url = bUrl;
-        item.dataValues.id_evidence = evId;
-        if (!item.dataValues.bukti) item.dataValues.bukti = evName;
+      for (let idx = evidences.length - 1; idx >= 0; idx--) {
+        const ev = evidences[idx];
+        const evType = (ev.evidence_type || '').toUpperCase();
+        const isReportEv =
+          evType === 'LAPORAN' ||
+          (!evType && !ev.id_detail_tindakan && ev.uploaded_by === item.id_nik_pelapor);
+        const isActionEv =
+          evType === 'TINDAKAN' ||
+          Boolean(ev.id_detail_tindakan) ||
+          (!evType && ev.uploaded_by !== item.id_nik_pelapor);
+
+        if (!reportEv && isReportEv) {
+          reportEv = ev;
+        }
+        if (!actEv && isActionEv) {
+          actEv = ev;
+        }
+        if (reportEv && actEv) break;
       }
 
-      // Evidence tindakan
-      const actEv = evidences.find(e => e.id_detail_tindakan) || (evidences.length > 1 ? evidences[evidences.length - 1] : null);
-      if (actEv && actEv.id_evidence !== evId) {
+      if (reportEv) {
+        const evId = reportEv.id_evidence;
+        const evName = reportEv.original_name || reportEv.stored_name;
+        const bUrl = `/api/evidence/file/${evId}`;
+
+        if (item.setDataValue) {
+          item.setDataValue('bukti_url', bUrl);
+          item.setDataValue('id_evidence', evId);
+          if (!item.dataValues?.bukti) item.setDataValue('bukti', evName);
+        }
+        item.bukti_url = bUrl;
+        item.id_evidence = evId;
+        if (!item.bukti) item.bukti = evName;
+        if (item.dataValues) {
+          item.dataValues.bukti_url = bUrl;
+          item.dataValues.id_evidence = evId;
+          if (!item.dataValues.bukti) item.dataValues.bukti = evName;
+        }
+      }
+
+      if (actEv) {
         const actUrl = `/api/evidence/file/${actEv.id_evidence}`;
         const actName = actEv.original_name || actEv.stored_name;
         if (item.setDataValue) {
@@ -371,6 +401,52 @@ const enrichHistoryWithPicNames = async (laporanData) => {
           if (!item.dataValues.bukti_tindakan) item.dataValues.bukti_tindakan = actName;
         }
       }
+    }
+
+    // [MODIFIKASI] Sinkronkan nilai tgl_mulai_tindakan & tgl_selesai agar konsisten dengan database & aktivitas tindakan
+    const details = item.detail_tindakan || item.dataValues?.detail_tindakan;
+    const currentStartDate = item.tgl_mulai_tindakan ?? item.dataValues?.tgl_mulai_tindakan;
+    if (!currentStartDate) {
+      const startCandidates = [];
+      if (Array.isArray(details)) {
+        for (const dt of details) {
+          const ts = dt.created_at ?? dt.dataValues?.created_at;
+          if (ts) startCandidates.push(new Date(ts));
+        }
+      }
+      if (Array.isArray(histories)) {
+        const startTypes = new Set(['ACTION_CREATED', 'TEMPLATE_APPLIED', 'UPDATE_TINDAK_LANJUT', 'ACTION_CHECKED']);
+        for (const h of histories) {
+          const actType = h.activity_type ?? h.dataValues?.activity_type;
+          const ts = h.created_at ?? h.dataValues?.created_at;
+          if (startTypes.has(actType) && ts) {
+            startCandidates.push(new Date(ts));
+          }
+        }
+      }
+      const validDates = startCandidates.filter(d => !isNaN(d.getTime()));
+      if (validDates.length > 0) {
+        validDates.sort((a, b) => a.getTime() - b.getTime());
+        const earliest = validDates[0];
+        if (item.setDataValue) item.setDataValue('tgl_mulai_tindakan', earliest);
+        item.tgl_mulai_tindakan = earliest;
+        if (item.dataValues) item.dataValues.tgl_mulai_tindakan = earliest;
+      }
+    }
+
+    const currentStatus = item.status ?? item.dataValues?.status;
+    if (currentStatus === 'COMPLETED') {
+      const currentEnd = item.tgl_selesai ?? item.dataValues?.tgl_selesai;
+      const approvedAt = item.approved_at ?? item.dataValues?.approved_at;
+      if (!currentEnd && approvedAt) {
+        if (item.setDataValue) item.setDataValue('tgl_selesai', approvedAt);
+        item.tgl_selesai = approvedAt;
+        if (item.dataValues) item.dataValues.tgl_selesai = approvedAt;
+      }
+    } else {
+      if (item.setDataValue) item.setDataValue('tgl_selesai', null);
+      item.tgl_selesai = null;
+      if (item.dataValues) item.dataValues.tgl_selesai = null;
     }
   }
 };
@@ -478,6 +554,9 @@ const notifyPics = async (id_nik_list, notification) => {
 
 exports.getAllLaporan = async (req, res) => {
   try {
+    // [MODIFIKASI] Sinkronisasi otomatis status terlambat laporan melewati deadline saat daftar dibuka
+    await syncOverdueReports({ sequelize });
+
     const { status, prioritas, unit } = req.query;
     const where = {};
 
@@ -547,6 +626,9 @@ exports.getAllLaporan = async (req, res) => {
 
 exports.getLaporanById = async (req, res) => {
   try {
+    // [MODIFIKASI] Sinkronisasi otomatis status terlambat laporan melewati deadline saat detail dibuka
+    await syncOverdueReports({ sequelize });
+
     const { id } = req.params;
 
     // [MODIFIKASI] Sertakan pengurutan evidence created_at ASC dan history created_at DESC pada getLaporanById
@@ -727,7 +809,7 @@ exports.createLaporan = async (req, res) => {
       priorityMode = 'AUTO';
     }
 
-    // [MODIFIKASI] Format nomor laporan auto increment simpel: lap01-tanggalbuat (misal lap01-24112026)
+    // [MODIFIKASI] Format id_laporan & nomor_laporan tanpa leading zero: lap1-DDMMYYYY, lap2-DDMMYYYY, dst.
     const now = new Date();
     // Gunakan tanggal dalam zona waktu Jakarta (WIB / UTC+7)
     const jakartaTime = new Date(now.getTime() + (7 * 60 * 60 * 1000));
@@ -737,18 +819,20 @@ exports.createLaporan = async (req, res) => {
     const datePart = `${dd}${mm}${yyyy}`;
 
     const existingReports = await Laporan.findAll({
-      attributes: ['nomor_laporan'],
+      attributes: ['id_laporan', 'nomor_laporan'],
       paranoid: false,
       transaction
     });
 
     let maxNum = 0;
     for (const r of existingReports) {
-      const match = (r.nomor_laporan || '').match(/^lap(\d+)-/i);
-      if (match) {
-        const val = parseInt(match[1], 10);
-        if (!isNaN(val) && val > maxNum) {
-          maxNum = val;
+      for (const candidateVal of [r.id_laporan, r.nomor_laporan]) {
+        const match = (candidateVal || '').match(/^lap0*(\d+)-/i);
+        if (match) {
+          const val = parseInt(match[1], 10);
+          if (!isNaN(val) && val > maxNum) {
+            maxNum = val;
+          }
         }
       }
     }
@@ -758,25 +842,35 @@ exports.createLaporan = async (req, res) => {
     }
 
     let nextNum = maxNum + 1;
-    let candidateNomor = `lap${String(nextNum).padStart(2, '0')}-${datePart}`;
+    let candidateId = `lap${nextNum}-${datePart}`;
 
     let exists = await Laporan.findOne({
-      where: { nomor_laporan: candidateNomor },
+      where: {
+        [Op.or]: [
+          { id_laporan: candidateId },
+          { nomor_laporan: candidateId }
+        ]
+      },
       paranoid: false,
       transaction
     });
 
     while (exists) {
       nextNum++;
-      candidateNomor = `lap${String(nextNum).padStart(2, '0')}-${datePart}`;
+      candidateId = `lap${nextNum}-${datePart}`;
       exists = await Laporan.findOne({
-        where: { nomor_laporan: candidateNomor },
+        where: {
+          [Op.or]: [
+            { id_laporan: candidateId },
+            { nomor_laporan: candidateId }
+          ]
+        },
         paranoid: false,
         transaction
       });
     }
 
-    const nomorLaporan = candidateNomor;
+    const nomorLaporan = candidateId;
 
     // [MODIFIKASI] Gunakan formatToDateOnly agar format YYYY-MM-DD valid untuk PostgreSQL
     const cleanTglKejadian = formatToDateOnly(tgl_kejadian);
@@ -784,6 +878,7 @@ exports.createLaporan = async (req, res) => {
 
     const laporan = await Laporan.create(
       {
+        id_laporan: nomorLaporan,
         nomor_laporan: nomorLaporan,
         tgl_kejadian: cleanTglKejadian,
         id_nik_pelapor: pelapor.id_nik,
@@ -794,7 +889,8 @@ exports.createLaporan = async (req, res) => {
         deadline: cleanDeadline || null,
         perihal,
         keterangan: keterangan || '',
-        status: 'OPEN'
+        status: 'OPEN',
+        is_terlambat: isSubmitLate(now, cleanDeadline)
       },
       { transaction }
     );
@@ -857,6 +953,11 @@ exports.createLaporan = async (req, res) => {
       id_laporan: laporan.id_laporan,
       type: 'LAPORAN_BARU'
     });
+
+    // [MODIFIKASI] Picu pengingat deadline H-1 langsung jika laporan dibuat dengan deadline besok
+    await sendH1DeadlineReminders().catch(err =>
+      console.error('Gagal kirim pengingat H-1 setelah createLaporan:', err)
+    );
 
     const item = await Laporan.findByPk(laporan.id_laporan, {
       include: getLaporanIncludes(),
@@ -1087,6 +1188,11 @@ exports.assignPics = async (req, res) => {
       }
     }
 
+    // [MODIFIKASI] Picu pengingat H-1 jika PIC baru ditambahkan pada laporan dengan deadline besok
+    await sendH1DeadlineReminders().catch(err =>
+      console.error('Gagal kirim pengingat H-1 setelah assignPics:', err)
+    );
+
     return res.status(200).json({
       status: 'success',
       message: 'Penugasan PIC berhasil diperbarui',
@@ -1166,6 +1272,7 @@ exports.updateStatus = async (req, res) => {
       laporan.approval_note = approval_note.trim();
       laporan.approved_by = null;
       laporan.approved_at = null;
+      laporan.tgl_selesai = null;
 
       await laporan.save({ transaction });
 
@@ -1269,11 +1376,17 @@ exports.updateStatus = async (req, res) => {
     laporan.approval_note = approval_note ? approval_note.trim() : null;
 
     if (status === 'COMPLETED') {
+      const approvedAt = new Date();
       laporan.approved_by = req.user.id_nik;
-      laporan.approved_at = new Date();
+      laporan.approved_at = approvedAt;
+      laporan.tgl_selesai = approvedAt;
+      if (!laporan.tgl_mulai_tindakan) {
+        laporan.tgl_mulai_tindakan = laporan.first_submitted_at || approvedAt;
+      }
     } else {
       laporan.approved_by = null;
       laporan.approved_at = null;
+      laporan.tgl_selesai = null;
     }
 
     await laporan.save({ transaction });
@@ -1365,6 +1478,7 @@ exports.updateStatus = async (req, res) => {
 
 // =====================================================
 // [MODIFIKASI] UPDATE KETERANGAN & BUKTI TINDAK LANJUT (PIC)
+// Bukti tindak lanjut wajib ada (field atau evidence TINDAKAN) dan mencatat submit awal untuk cek keterlambatan
 // =====================================================
 exports.updateTindakLanjut = async (req, res) => {
   try {
@@ -1380,11 +1494,46 @@ exports.updateTindakLanjut = async (req, res) => {
       });
     }
 
+    const hasBuktiParam = Boolean(bukti_tindakan && String(bukti_tindakan).trim());
+    const hasExistingBuktiCol = Boolean(laporan.bukti_tindakan && String(laporan.bukti_tindakan).trim());
+    let hasTindakanEvidence = false;
+    if (!hasBuktiParam && !hasExistingBuktiCol) {
+      const evRow = await Evidence.findOne({
+        where: {
+          id_laporan: laporan.id_laporan,
+          [Op.or]: [
+            { evidence_type: 'TINDAKAN' },
+            { id_detail_tindakan: { [Op.ne]: null } }
+          ]
+        }
+      });
+      hasTindakanEvidence = Boolean(evRow);
+    }
+
+    if (!hasBuktiParam && !hasExistingBuktiCol && !hasTindakanEvidence) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Bukti tindak lanjut wajib diunggah'
+      });
+    }
+
     if (keterangan_tindakan !== undefined) {
       laporan.keterangan_tindakan = keterangan_tindakan;
     }
     if (bukti_tindakan !== undefined) {
       laporan.bukti_tindakan = bukti_tindakan;
+    }
+
+    // [MODIFIKASI] Set tanggal mulai tindak lanjut jika belum tercatat
+    if (!laporan.tgl_mulai_tindakan) {
+      laporan.tgl_mulai_tindakan = new Date();
+    }
+
+    if (laporan.status === 'PENDING_APPROVAL' && !laporan.first_submitted_at) {
+      await recordInitialSubmitIfNeeded(laporan, {
+        oldStatus: laporan.status,
+        LaporanHistory
+      });
     }
 
     await laporan.save();
@@ -1520,9 +1669,27 @@ exports.updateLaporan = async (req, res) => {
     if (perihal !== undefined && perihal.trim()) laporan.perihal = perihal.trim();
     if (id_kategori !== undefined) laporan.id_kategori = id_kategori;
     if (id_prioritas !== undefined) laporan.id_prioritas = id_prioritas;
-    if (deadline !== undefined) laporan.deadline = deadline;
-    if (tgl_kejadian !== undefined) laporan.tgl_kejadian = tgl_kejadian;
+    if (deadline !== undefined) laporan.deadline = formatToDateOnly(deadline) || deadline;
+    if (tgl_kejadian !== undefined) laporan.tgl_kejadian = formatToDateOnly(tgl_kejadian) || tgl_kejadian;
     if (keterangan !== undefined) laporan.keterangan = keterangan;
+
+    // [MODIFIKASI] Perbarui is_terlambat jika deadline diperbarui sebelum submit awal/revisi
+    if (
+      deadline !== undefined &&
+      !laporan.first_submitted_at &&
+      ['OPEN', 'IN_PROGRESS'].includes(laporan.status)
+    ) {
+      const returnCount = await LaporanHistory.count({
+        where: {
+          id_laporan: id,
+          activity_type: ['REJECT_REPORT', 'REOPEN_REPORT']
+        },
+        transaction
+      });
+      if (returnCount === 0) {
+        laporan.is_terlambat = isSubmitLate(new Date(), laporan.deadline);
+      }
+    }
 
     await laporan.save({ transaction });
 
@@ -1562,9 +1729,9 @@ exports.updateLaporan = async (req, res) => {
     // [MODIFIKASI] Notifikasi ke seluruh PIC yang ditugaskan dan Pelapor bahwa laporan telah diperbarui
     try {
       const pics = await LaporanPic.findAll({ where: { id_laporan: id } });
-      const picNiks = pics.map(p => p.id_nik_pic || p.id_nik).filter(nik => nik && nik !== id_nik);
-      const actorName = req.user?.nama_karyawan || id_nik;
-      const isActorPelapor = id_nik === laporan.id_nik_pelapor;
+      const picNiks = pics.map(p => p.id_nik_pic || p.id_nik).filter(nik => nik && nik !== actorId);
+      const actorName = req.user?.nama_karyawan || actorId;
+      const isActorPelapor = actorId === laporan.id_nik_pelapor;
       const actorRole = isActorPelapor ? 'Pelapor' : (isAdmin(req.user) ? 'Admin' : 'Pengguna');
 
       if (picNiks.length > 0) {
@@ -1578,7 +1745,7 @@ exports.updateLaporan = async (req, res) => {
       }
 
       // Jika yang mengedit adalah Admin, beri tahu Pelapor bahwa laporannya diperbarui oleh Admin
-      if (!isActorPelapor && laporan.id_nik_pelapor && laporan.id_nik_pelapor !== id_nik) {
+      if (!isActorPelapor && laporan.id_nik_pelapor && laporan.id_nik_pelapor !== actorId) {
         await sendNotification({
           id_nik_list: [laporan.id_nik_pelapor],
           id_laporan: id,
@@ -1590,6 +1757,11 @@ exports.updateLaporan = async (req, res) => {
     } catch (notifErr) {
       console.error('Gagal kirim notifikasi update laporan ke PIC & Pelapor:', notifErr);
     }
+
+    // [MODIFIKASI] Picu pengingat deadline H-1 jika deadline baru jatuh pada besok
+    await sendH1DeadlineReminders().catch(err =>
+      console.error('Gagal kirim pengingat H-1 setelah updateLaporan:', err)
+    );
 
     const updatedItem = await Laporan.findByPk(id, {
       include: getLaporanIncludes(),

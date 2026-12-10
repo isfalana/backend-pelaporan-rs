@@ -1,9 +1,9 @@
 
 const path = require('path');
 
-// [MODIFIKASI] Batas ukuran file evidence default 5 MB (5 * 1024 * 1024 bytes)
+// [MODIFIKASI] Batas ukuran file evidence default 2 MB (2 * 1024 * 1024 bytes)
 const MAX_FILE_SIZE = Number(
-    process.env.EVIDENCE_MAX_FILE_SIZE || 5 * 1024 * 1024
+    process.env.EVIDENCE_MAX_FILE_SIZE || 2 * 1024 * 1024
 );
 
 if (!Number.isFinite(MAX_FILE_SIZE) || MAX_FILE_SIZE <= 0) {
