@@ -368,8 +368,8 @@ exports.createRole = async (req, res) => {
       });
       let nextNum = 1;
       while (usedNumbers.has(nextNum)) nextNum++;
-      const prefix = trimmedId.toUpperCase().startsWith('R-') ? 'R-' : 'ROLE-';
-      finalId = `${prefix}${String(nextNum).padStart(2, '0')}`;
+      // [MODIFIKASI] Selaraskan format ID role menjadi ROLE-01
+      finalId = `ROLE-${String(nextNum).padStart(2, '0')}`;
     }
 
     // [MODIFIKASI] Simpan hak akses (permissions) ke database dalam format array JSONB
@@ -382,7 +382,7 @@ exports.createRole = async (req, res) => {
       } catch (_) {
         parsedPermissions = [permissions.trim()];
       }
-    } else if (finalId === 'R-01') {
+    } else if (finalId === 'ROLE-01' || finalId === 'R-01') {
       parsedPermissions = ['*'];
     }
 

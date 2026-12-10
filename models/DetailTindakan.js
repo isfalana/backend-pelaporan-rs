@@ -8,8 +8,9 @@ module.exports = (sequelize, DataTypes) => {
       primaryKey: true,
       defaultValue: DataTypes.UUIDV4
     },
+    // [MODIFIKASI] Selaras dengan id_laporan bertipe STRING(50)
     id_laporan: {
-      type: DataTypes.UUID,
+      type: DataTypes.STRING(50),
       allowNull: false
     },
     id_template_detail: {

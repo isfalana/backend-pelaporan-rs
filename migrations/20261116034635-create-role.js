@@ -33,16 +33,17 @@ module.exports = {
       }
     });
 
+    // [MODIFIKASI] Gunakan format ID standar ROLE-01 & ROLE-02 agar selaras dengan master & seeder
     await queryInterface.bulkInsert('role', [
       {
-        id_role: 'R-01',
+        id_role: 'ROLE-01',
         nama_role: 'Admin',
         deskripsi: 'Administrator aplikasi',
         created_at: new Date(),
         updated_at: new Date()
       },
       {
-        id_role: 'R-02',
+        id_role: 'ROLE-02',
         nama_role: 'User',
         deskripsi: 'Pengguna aplikasi dan dapat menjadi PIC laporan',
         created_at: new Date(),

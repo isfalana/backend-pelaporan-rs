@@ -9,8 +9,9 @@ const {
   sequelize
 } = require('../models');
 
-// [MODIFIKASI] Import sendNotification
+// [MODIFIKASI] Import sendNotification dan helper status keterlambatan submit awal
 const { sendNotification } = require('../services/notificationService');
+const { recordInitialSubmitIfNeeded } = require('../utils/lateStatus.util');
 
 const crypto = require('crypto');
 
@@ -90,6 +91,13 @@ const updateLaporanProgress = async (id_laporan, transaction) => {
     transaction
   });
 
+  // [MODIFIKASI] Catat tgl_mulai_tindakan otomatis saat tindakan pertama mulai dicatat pada laporan
+  let needsStartDateSave = false;
+  if (!laporan.tgl_mulai_tindakan && total > 0) {
+    laporan.tgl_mulai_tindakan = new Date();
+    needsStartDateSave = true;
+  }
+
   let newStatus = laporan.status;
 
   if (total > 0 && total === completed) {
@@ -102,6 +110,20 @@ const updateLaporanProgress = async (id_laporan, transaction) => {
 
   if (newStatus !== laporan.status) {
     const oldStatus = laporan.status;
+    let statusDesc = 'Status laporan berubah otomatis berdasarkan checklist tindakan';
+    let lateResult = { recorded: false, is_terlambat: Boolean(laporan.is_terlambat) };
+
+    // [MODIFIKASI] Catat waktu submit awal & status terlambat saat seluruh checklist pertama kali selesai
+    if (newStatus === 'PENDING_APPROVAL') {
+      lateResult = await recordInitialSubmitIfNeeded(laporan, {
+        oldStatus,
+        LaporanHistory,
+        transaction
+      });
+      if (lateResult.recorded && lateResult.is_terlambat) {
+        statusDesc = 'Status laporan berubah otomatis menjadi Menunggu Approval (Terlambat melewati deadline)';
+      }
+    }
 
     laporan.status = newStatus;
     await laporan.save({ transaction });
@@ -110,9 +132,12 @@ const updateLaporanProgress = async (id_laporan, transaction) => {
       id_laporan,
       actor_id: null,
       activity_type: 'STATUS_CHANGED',
-      description: 'Status laporan berubah otomatis berdasarkan checklist tindakan',
+      description: statusDesc,
       old_value: { status: oldStatus },
-      new_value: { status: newStatus },
+      new_value: {
+        status: newStatus,
+        ...(newStatus === 'PENDING_APPROVAL' ? { is_terlambat: laporan.is_terlambat } : {})
+      },
       transaction
     });
 
@@ -133,6 +158,8 @@ const updateLaporanProgress = async (id_laporan, transaction) => {
         }
       });
     }
+  } else if (needsStartDateSave) {
+    await laporan.save({ transaction });
   }
 };
 
@@ -365,9 +392,11 @@ exports.getTindakanByLaporan = async (req, res) => {
 
     const assigned = await isAssignedPic(id_laporan, actorId);
     const isReporter = laporan.id_nik_pelapor === actorId;
+    // [MODIFIKASI] Kenali ROLE-01 dan R-01 maupun role bernama Admin
     const isAdmin =
+      req.user?.id_role === 'ROLE-01' ||
       req.user?.id_role === 'R-01' ||
-      req.user?.role?.nama_role === 'Admin';
+      (req.user?.role?.nama_role || req.user?.role || '').toLowerCase().includes('admin');
 
     if (!assigned && !isReporter && !isAdmin) {
       return res.status(403).json({

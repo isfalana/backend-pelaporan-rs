@@ -2,8 +2,9 @@
 
 module.exports = (sequelize, DataTypes) => {
   const LaporanPic = sequelize.define('LaporanPic', {
+    // [MODIFIKASI] Selaras dengan id_laporan bertipe STRING(50)
     id_laporan: {
-      type: DataTypes.UUID,
+      type: DataTypes.STRING(50),
       allowNull: false,
       primaryKey: true
     },

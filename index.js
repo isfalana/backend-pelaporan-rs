@@ -10,6 +10,8 @@ const masterRoutes = require('./routes/masterRoutes');
 const evidenceRoutes = require('./routes/evidenceRoutes');
 // [MODIFIKASI] Import rute notifikasi
 const notificationRoutes = require('./routes/notificationRoutes');
+// [MODIFIKASI] Import scheduler pengecekan keterlambatan & pengingat deadline H-1
+const { startDeadlineScheduler } = require('./services/deadlineScheduler');
 
 const app = express();
 
@@ -59,6 +61,7 @@ app.listen(PORT, () => {
   console.log(`=========================================`);
   console.log(`🚀 Server berjalan di http://localhost:${PORT}`);
   console.log(`=========================================`);
+  startDeadlineScheduler();
 });
 
 module.exports = app;
