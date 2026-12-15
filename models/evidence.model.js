@@ -47,6 +47,12 @@ module.exports = (sequelize, DataTypes) => {
     evidence_type: {
       type: DataTypes.STRING(20),
       allowNull: true
+    },
+    // [MODIFIKASI] Penanda putaran revisi saat bukti tindakan diunggah (0 = awal, >= 1 = revisi setelah ditolak)
+    revision_round: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      defaultValue: 0
     }
   }, {
     tableName: 'evidence',

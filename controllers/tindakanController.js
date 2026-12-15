@@ -203,12 +203,19 @@ exports.createTindakan = async (req, res) => {
       });
     }
 
+    // [MODIFIKASI] Hitung urutan berurutan di dalam transaksi agar input paralel antar PIC tidak bertabrakan
+    const maxUrutan = await DetailTindakan.max('urutan', {
+      where: { id_laporan },
+      transaction
+    });
+    const nextUrutan = urutan || ((Number(maxUrutan) || 0) + 1);
+
     const tindakan = await DetailTindakan.create({
       id_detail_tindakan: crypto.randomUUID(),
       id_laporan,
       nama_tindakan: nama_tindakan.trim(),
       sumber: 'MANUAL',
-      urutan: urutan || 1,
+      urutan: nextUrutan,
       is_completed: false,
       catatan: catatan || null,
       created_by: actorId,
@@ -232,10 +239,24 @@ exports.createTindakan = async (req, res) => {
 
     await transaction.commit();
 
+    const createdWithUser = await DetailTindakan.findByPk(
+      tindakan.id_detail_tindakan,
+      {
+        include: [
+          {
+            model: Users,
+            as: 'creator',
+            attributes: ['id_nik', 'nama_karyawan'],
+            paranoid: false
+          }
+        ]
+      }
+    );
+
     return res.status(201).json({
       status: 'success',
       message: 'Tindakan berhasil ditambahkan',
-      data: tindakan
+      data: createdWithUser || tindakan
     });
 
   } catch (error) {
@@ -321,13 +342,23 @@ exports.applyTemplate = async (req, res) => {
       });
     }
 
-    const tindakanData = template.details.map((detail) => ({
+    // [MODIFIKASI] Susun urutan template setelah item yang sudah ada agar aman dipakai paralel antar PIC
+    const maxUrutan = await DetailTindakan.max('urutan', {
+      where: { id_laporan },
+      transaction
+    });
+    const baseUrutan = Number(maxUrutan) || 0;
+    const sortedDetails = [...template.details].sort(
+      (a, b) => (a.urutan || 0) - (b.urutan || 0)
+    );
+
+    const tindakanData = sortedDetails.map((detail, idx) => ({
       id_detail_tindakan: crypto.randomUUID(),
       id_laporan,
       id_template_detail: detail.id_template_detail,
       nama_tindakan: detail.nama_tindakan,
       sumber: 'TEMPLATE',
-      urutan: detail.urutan,
+      urutan: baseUrutan + idx + 1,
       is_completed: false,
       created_by: actorId,
       updated_by: actorId
@@ -354,10 +385,25 @@ exports.applyTemplate = async (req, res) => {
 
     await transaction.commit();
 
+    const createdWithUsers = await DetailTindakan.findAll({
+      where: {
+        id_detail_tindakan: tindakan.map((t) => t.id_detail_tindakan)
+      },
+      include: [
+        {
+          model: Users,
+          as: 'creator',
+          attributes: ['id_nik', 'nama_karyawan'],
+          paranoid: false
+        }
+      ],
+      order: [['urutan', 'ASC']]
+    });
+
     return res.status(201).json({
       status: 'success',
       message: 'Template tindakan berhasil diterapkan',
-      data: tindakan
+      data: createdWithUsers.length ? createdWithUsers : tindakan
     });
 
   } catch (error) {
@@ -411,17 +457,20 @@ exports.getTindakanByLaporan = async (req, res) => {
         {
           model: Users,
           as: 'creator',
-          attributes: ['id_nik', 'nama_karyawan']
+          attributes: ['id_nik', 'nama_karyawan'],
+          paranoid: false
         },
         {
           model: Users,
           as: 'updater',
-          attributes: ['id_nik', 'nama_karyawan']
+          attributes: ['id_nik', 'nama_karyawan'],
+          paranoid: false
         },
         {
           model: Users,
           as: 'completer',
-          attributes: ['id_nik', 'nama_karyawan']
+          attributes: ['id_nik', 'nama_karyawan'],
+          paranoid: false
         }
       ],
       order: [

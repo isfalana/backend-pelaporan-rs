@@ -6,8 +6,9 @@ const {
   createLaporan,
   assignPics,
   updateStatus,
-  // [MODIFIKASI] Import controller updateTindakLanjut & updateLaporan & deleteLaporan
+  // [MODIFIKASI] Import controller updateTindakLanjut, updateKeteranganUser, updateLaporan, deleteLaporan
   updateTindakLanjut,
+  updateKeteranganUser,
   updateLaporan,
   deleteLaporan
 } = require('../controllers/laporanController');
@@ -20,8 +21,9 @@ router.post('/', authMiddleware, createLaporan);
 router.put('/:id', authMiddleware, updateLaporan);
 router.put('/:id/pics', authMiddleware, assignPics);
 router.put('/:id/status', authMiddleware, updateStatus);
-// [MODIFIKASI] Route simpan tindak lanjut (keterangan & bukti)
+// [MODIFIKASI] Route simpan tindak lanjut & keterangan terpisah per-user
 router.put('/:id/tindak-lanjut', authMiddleware, updateTindakLanjut);
+router.put('/:id/keterangan', authMiddleware, updateKeteranganUser);
 // [MODIFIKASI] Route hapus laporan (khusus admin atau pelapor)
 router.delete('/:id', authMiddleware, deleteLaporan);
 

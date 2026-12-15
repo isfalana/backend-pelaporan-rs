@@ -211,6 +211,18 @@ exports.uploadEvidence = async (req, res) => {
         lapRow && lapRow.id_nik_pelapor === actorId ? 'LAPORAN' : 'TINDAKAN';
     }
 
+    // [MODIFIKASI] Hitung putaran revisi saat evidence TINDAKAN diunggah (agar bukti lama tetap tersimpan saat revisi)
+    let revisionRound = 0;
+    if (resolvedEvidenceType === 'TINDAKAN' && reportId) {
+      revisionRound = await LaporanHistory.count({
+        where: {
+          id_laporan: reportId,
+          activity_type: ['REJECT_REPORT', 'REOPEN_REPORT']
+        },
+        transaction
+      });
+    }
+
     // Simpan informasi file melalui evidence service.
     const fileInfo = await saveEvidenceFile(file);
 
@@ -224,7 +236,8 @@ exports.uploadEvidence = async (req, res) => {
       file_path: fileInfo.file_path,
       mime_type: file.detectedMimeType,
       file_size: file.size,
-      evidence_type: resolvedEvidenceType
+      evidence_type: resolvedEvidenceType,
+      revision_round: revisionRound
     }, { transaction });
 
     await createHistory({
@@ -542,6 +555,24 @@ exports.deleteEvidence = async (req, res) => {
         status: 'error',
         message: 'Anda tidak memiliki izin menghapus bukti ini'
       });
+    }
+
+    // [MODIFIKASI] Bukti tindakan putaran sebelumnya dilindungi agar tidak hilang saat laporan sedang direvisi
+    if (evidence.evidence_type === 'TINDAKAN' || evidence.id_detail_tindakan != null) {
+      const returnCount = await LaporanHistory.count({
+        where: {
+          id_laporan: reportId,
+          activity_type: ['REJECT_REPORT', 'REOPEN_REPORT']
+        },
+        transaction
+      });
+      if (returnCount > 0 && Number(evidence.revision_round || 0) < returnCount) {
+        await transaction.rollback();
+        return res.status(400).json({
+          status: 'error',
+          message: 'Bukti tindakan sebelumnya tidak dapat dihapus karena laporan sedang dalam tahap revisi.'
+        });
+      }
     }
 
     const oldValue = {
