@@ -181,6 +181,12 @@ module.exports = (sequelize, DataTypes) => {
       foreignKey: 'id_laporan',
       as: 'history'
     });
+
+    // [MODIFIKASI] Keterangan tindak lanjut terpisah per user
+    Laporan.hasMany(models.LaporanKeterangan, {
+      foreignKey: 'id_laporan',
+      as: 'keterangan_pics'
+    });
   };
 
   return Laporan;

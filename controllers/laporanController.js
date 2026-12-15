@@ -8,6 +8,7 @@ const {
   LaporanPic,
   LaporanHistory,
   DetailTindakan,
+  LaporanKeterangan,
   Unit,
   Users,
   Kategori,
@@ -142,12 +143,56 @@ const getLaporanIncludes = () => [
   },
   {
     model: DetailTindakan,
-    as: 'detail_tindakan'
+    as: 'detail_tindakan',
+    // [MODIFIKASI] Sertakan pembuat dan penyelesai setiap item tindakan agar atribusi user tampil jelas
+    include: [
+      {
+        model: Users,
+        as: 'creator',
+        attributes: ['id_nik', 'nama_karyawan'],
+        paranoid: false
+      },
+      {
+        model: Users,
+        as: 'completer',
+        attributes: ['id_nik', 'nama_karyawan'],
+        paranoid: false
+      }
+    ]
   },
-  // [MODIFIKASI] Sertakan evidence laporan dan tindak lanjut
+  // [MODIFIKASI] Sertakan evidence laporan dan tindak lanjut beserta nama pengunggah
   {
     model: Evidence,
-    as: 'evidence'
+    as: 'evidence',
+    include: [
+      {
+        model: Users,
+        as: 'pengunggah',
+        attributes: ['id_nik', 'nama_karyawan'],
+        paranoid: false
+      }
+    ]
+  },
+  // [MODIFIKASI] Sertakan keterangan tindak lanjut per user
+  {
+    model: LaporanKeterangan,
+    as: 'keterangan_pics',
+    include: [
+      {
+        model: Users,
+        as: 'user',
+        attributes: ['id_nik', 'nama_karyawan', 'id_unit'],
+        paranoid: false,
+        include: [
+          {
+            model: Unit,
+            as: 'unit',
+            attributes: ['id_unit', 'nama_unit'],
+            paranoid: false
+          }
+        ]
+      }
+    ]
   },
   {
     model: LaporanHistory,
@@ -205,6 +250,19 @@ const enrichHistoryWithPicNames = async (laporanData) => {
 
   for (const item of items) {
     if (item.id_nik_pelapor) nikSet.add(item.id_nik_pelapor);
+    const detailsList = item.detail_tindakan || item.dataValues?.detail_tindakan;
+    if (Array.isArray(detailsList)) {
+      for (const dt of detailsList) {
+        if (dt.created_by) nikSet.add(dt.created_by);
+        if (dt.completed_by) nikSet.add(dt.completed_by);
+      }
+    }
+    const evList = item.evidence || item.dataValues?.evidence;
+    if (Array.isArray(evList)) {
+      for (const ev of evList) {
+        if (ev.uploaded_by) nikSet.add(ev.uploaded_by);
+      }
+    }
     const histories = item.history || item.dataValues?.history;
     if (Array.isArray(histories)) {
       for (const h of histories) {
@@ -338,14 +396,34 @@ const enrichHistoryWithPicNames = async (laporanData) => {
       }
     }
 
-    // [MODIFIKASI] Pisahkan evidence Pelapor ('LAPORAN') dan evidence Tindak Lanjut ('TINDAKAN') berdasarkan evidence_type
+    // [MODIFIKASI] Hitung jumlah pengembalian (REJECT_REPORT / REOPEN_REPORT) untuk menandai bukti revisi
+    let returnCount = 0;
+    if (Array.isArray(histories)) {
+      returnCount = histories.filter((h) => {
+        const actType = h.activity_type ?? h.dataValues?.activity_type;
+        return actType === 'REJECT_REPORT' || actType === 'REOPEN_REPORT';
+      }).length;
+    }
+    if (item.setDataValue) {
+      item.setDataValue('return_count', returnCount);
+    }
+    item.return_count = returnCount;
+    if (item.dataValues) {
+      item.dataValues.return_count = returnCount;
+    }
+
+    // [MODIFIKASI] Pisahkan evidence Pelapor ('LAPORAN') dan seluruh daftar evidence Tindak Lanjut ('TINDAKAN') beserta status revisi
     const evidences = item.evidence || item.dataValues?.evidence;
+    const buktiTindakanList = [];
     if (Array.isArray(evidences) && evidences.length > 0) {
+      const sortedEvs = [...evidences].sort(
+        (a, b) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()
+      );
       let reportEv = null;
       let actEv = null;
 
-      for (let idx = evidences.length - 1; idx >= 0; idx--) {
-        const ev = evidences[idx];
+      for (let idx = sortedEvs.length - 1; idx >= 0; idx--) {
+        const ev = sortedEvs[idx];
         const evType = (ev.evidence_type || '').toUpperCase();
         const isReportEv =
           evType === 'LAPORAN' ||
@@ -362,6 +440,35 @@ const enrichHistoryWithPicNames = async (laporanData) => {
           actEv = ev;
         }
         if (reportEv && actEv) break;
+      }
+
+      for (const ev of sortedEvs) {
+        const evType = (ev.evidence_type || '').toUpperCase();
+        const isActionEv =
+          evType === 'TINDAKAN' ||
+          Boolean(ev.id_detail_tindakan) ||
+          (!evType && ev.uploaded_by !== item.id_nik_pelapor);
+        if (!isActionEv) continue;
+
+        const uploaderName =
+          ev.pengunggah?.nama_karyawan ||
+          ev.dataValues?.pengunggah?.nama_karyawan ||
+          userMap.get(ev.uploaded_by)?.nama_karyawan ||
+          ev.uploaded_by ||
+          '';
+        const revRound = Number(ev.revision_round ?? ev.dataValues?.revision_round ?? 0);
+        buktiTindakanList.push({
+          id_evidence: ev.id_evidence,
+          original_name: ev.original_name || ev.stored_name,
+          url: `/api/evidence/file/${ev.id_evidence}`,
+          mime_type: ev.mime_type,
+          file_size: ev.file_size,
+          uploaded_by: ev.uploaded_by,
+          uploaded_by_name: uploaderName,
+          created_at: ev.created_at,
+          revision_round: revRound,
+          is_previous: returnCount > 0 && revRound < returnCount
+        });
       }
 
       if (reportEv) {
@@ -401,6 +508,14 @@ const enrichHistoryWithPicNames = async (laporanData) => {
           if (!item.dataValues.bukti_tindakan) item.dataValues.bukti_tindakan = actName;
         }
       }
+    }
+
+    if (item.setDataValue) {
+      item.setDataValue('bukti_tindakan_list', buktiTindakanList);
+    }
+    item.bukti_tindakan_list = buktiTindakanList;
+    if (item.dataValues) {
+      item.dataValues.bukti_tindakan_list = buktiTindakanList;
     }
 
     // [MODIFIKASI] Sinkronkan nilai tgl_mulai_tindakan & tgl_selesai agar konsisten dengan database & aktivitas tindakan
@@ -597,6 +712,9 @@ exports.getAllLaporan = async (req, res) => {
       include: getLaporanIncludes(),
       order: [
         ['created_at', 'DESC'],
+        [{ model: DetailTindakan, as: 'detail_tindakan' }, 'urutan', 'ASC'],
+        [{ model: DetailTindakan, as: 'detail_tindakan' }, 'created_at', 'ASC'],
+        [{ model: LaporanKeterangan, as: 'keterangan_pics' }, 'created_at', 'ASC'],
         [{ model: Evidence, as: 'evidence' }, 'created_at', 'ASC'],
         [{ model: LaporanHistory, as: 'history' }, 'created_at', 'DESC']
       ],
@@ -635,6 +753,9 @@ exports.getLaporanById = async (req, res) => {
     const item = await Laporan.findByPk(id, {
       include: getLaporanIncludes(),
       order: [
+        [{ model: DetailTindakan, as: 'detail_tindakan' }, 'urutan', 'ASC'],
+        [{ model: DetailTindakan, as: 'detail_tindakan' }, 'created_at', 'ASC'],
+        [{ model: LaporanKeterangan, as: 'keterangan_pics' }, 'created_at', 'ASC'],
         [{ model: Evidence, as: 'evidence' }, 'created_at', 'ASC'],
         [{ model: LaporanHistory, as: 'history' }, 'created_at', 'DESC']
       ]
@@ -962,6 +1083,9 @@ exports.createLaporan = async (req, res) => {
     const item = await Laporan.findByPk(laporan.id_laporan, {
       include: getLaporanIncludes(),
       order: [
+        [{ model: DetailTindakan, as: 'detail_tindakan' }, 'urutan', 'ASC'],
+        [{ model: DetailTindakan, as: 'detail_tindakan' }, 'created_at', 'ASC'],
+        [{ model: LaporanKeterangan, as: 'keterangan_pics' }, 'created_at', 'ASC'],
         [{ model: Evidence, as: 'evidence' }, 'created_at', 'ASC'],
         [{ model: LaporanHistory, as: 'history' }, 'created_at', 'DESC']
       ]
@@ -1476,18 +1600,185 @@ exports.updateStatus = async (req, res) => {
   }
 };
 
+// [MODIFIKASI] Helper upsert keterangan tindak lanjut per user secara atomik agar input paralel antar PIC tidak saling menimpa
+const upsertPerUserKeterangan = async ({
+  id_laporan,
+  id_nik,
+  keterangan,
+  transaction
+}) => {
+  const cleanText = String(keterangan ?? '').trim();
+
+  if (cleanText.length > 0) {
+    await sequelize.query(
+      `INSERT INTO laporan_keterangan (
+         id_keterangan,
+         id_laporan,
+         id_nik,
+         keterangan,
+         created_at,
+         updated_at
+       )
+       VALUES (:id_keterangan, :id_laporan, :id_nik, :keterangan, NOW(), NOW())
+       ON CONFLICT (id_laporan, id_nik)
+       DO UPDATE SET
+         keterangan = EXCLUDED.keterangan,
+         updated_at = NOW();`,
+      {
+        replacements: {
+          id_keterangan: crypto.randomUUID(),
+          id_laporan,
+          id_nik,
+          keterangan: cleanText
+        },
+        transaction
+      }
+    );
+  } else {
+    await LaporanKeterangan.destroy({
+      where: { id_laporan, id_nik },
+      transaction
+    });
+  }
+
+  const rows = await LaporanKeterangan.findAll({
+    where: { id_laporan },
+    include: [
+      {
+        model: Users,
+        as: 'user',
+        attributes: ['id_nik', 'nama_karyawan', 'id_unit'],
+        paranoid: false,
+        include: [
+          {
+            model: Unit,
+            as: 'unit',
+            attributes: ['id_unit', 'nama_unit'],
+            paranoid: false
+          }
+        ]
+      }
+    ],
+    order: [['created_at', 'ASC']],
+    transaction
+  });
+
+  const combined = rows
+    .map((r) => `${r.user?.nama_karyawan || r.id_nik}: ${r.keterangan}`)
+    .join('\n');
+
+  return { rows, combined };
+};
+
+// =====================================================
+// [MODIFIKASI] UPDATE KETERANGAN TINDAK LANJUT PER-USER (PIC)
+// =====================================================
+exports.updateKeteranganUser = async (req, res) => {
+  const transaction = await sequelize.transaction();
+
+  try {
+    const { id } = req.params;
+    const { keterangan } = req.body;
+    const actorId = req.user?.id_nik;
+
+    if (!actorId) {
+      await transaction.rollback();
+      return res.status(401).json({
+        status: 'error',
+        message: 'Identitas pengguna tidak ditemukan'
+      });
+    }
+
+    const laporan = await Laporan.findByPk(id, { transaction });
+    if (!laporan) {
+      await transaction.rollback();
+      return res.status(404).json({
+        status: 'error',
+        message: 'Laporan tidak ditemukan'
+      });
+    }
+
+    if (laporan.status === 'COMPLETED') {
+      await transaction.rollback();
+      return res.status(400).json({
+        status: 'error',
+        message: 'Laporan yang sudah selesai tidak dapat diubah'
+      });
+    }
+
+    const assigned = await isAssignedPic(id, actorId);
+    if (!assigned && !isAdmin(req.user)) {
+      await transaction.rollback();
+      return res.status(403).json({
+        status: 'error',
+        message: 'Hanya PIC yang ditugaskan dapat memperbarui keterangan tindak lanjut'
+      });
+    }
+
+    const { rows, combined } = await upsertPerUserKeterangan({
+      id_laporan: laporan.id_laporan,
+      id_nik: actorId,
+      keterangan: keterangan !== undefined ? keterangan : '',
+      transaction
+    });
+
+    laporan.keterangan_tindakan = combined;
+    if (!laporan.tgl_mulai_tindakan && String(keterangan ?? '').trim()) {
+      laporan.tgl_mulai_tindakan = new Date();
+    }
+    await laporan.save({ transaction });
+
+    await createHistory({
+      id_laporan: laporan.id_laporan,
+      actor_id: actorId,
+      activity_type: 'UPDATE_TINDAK_LANJUT',
+      description: 'PIC memperbarui keterangan tindak lanjut',
+      new_value: {
+        id_nik: actorId,
+        keterangan: String(keterangan ?? '').trim()
+      },
+      transaction
+    });
+
+    await transaction.commit();
+
+    return res.status(200).json({
+      status: 'success',
+      message: 'Keterangan berhasil disimpan',
+      data: {
+        id_laporan: laporan.id_laporan,
+        keterangan_pics: rows,
+        keterangan_tindakan: combined
+      }
+    });
+  } catch (error) {
+    if (!transaction.finished) {
+      await transaction.rollback();
+    }
+    console.error('Error updateKeteranganUser:', error);
+    return res.status(500).json({
+      status: 'error',
+      message: error.message || 'Gagal menyimpan keterangan tindak lanjut'
+    });
+  }
+};
+
 // =====================================================
 // [MODIFIKASI] UPDATE KETERANGAN & BUKTI TINDAK LANJUT (PIC)
 // Bukti tindak lanjut wajib ada (field atau evidence TINDAKAN) dan mencatat submit awal untuk cek keterlambatan
+// Keterangan disimpan terpisah per user melalui tabel laporan_keterangan
 // =====================================================
 exports.updateTindakLanjut = async (req, res) => {
+  const transaction = await sequelize.transaction();
+
   try {
     const { id } = req.params;
     const { keterangan_tindakan, bukti_tindakan } = req.body;
     const actorId = req.user?.id_nik;
 
-    const laporan = await Laporan.findByPk(id);
+    const laporan = await Laporan.findByPk(id, { transaction });
     if (!laporan) {
+      await transaction.rollback();
       return res.status(404).json({
         status: 'error',
         message: 'Laporan tidak ditemukan'
@@ -1505,20 +1796,28 @@ exports.updateTindakLanjut = async (req, res) => {
             { evidence_type: 'TINDAKAN' },
             { id_detail_tindakan: { [Op.ne]: null } }
           ]
-        }
+        },
+        transaction
       });
       hasTindakanEvidence = Boolean(evRow);
     }
 
     if (!hasBuktiParam && !hasExistingBuktiCol && !hasTindakanEvidence) {
+      await transaction.rollback();
       return res.status(400).json({
         status: 'error',
         message: 'Bukti tindak lanjut wajib diunggah'
       });
     }
 
-    if (keterangan_tindakan !== undefined) {
-      laporan.keterangan_tindakan = keterangan_tindakan;
+    if (keterangan_tindakan !== undefined && actorId) {
+      const { combined } = await upsertPerUserKeterangan({
+        id_laporan: laporan.id_laporan,
+        id_nik: actorId,
+        keterangan: String(keterangan_tindakan),
+        transaction
+      });
+      laporan.keterangan_tindakan = combined;
     }
     if (bukti_tindakan !== undefined) {
       laporan.bukti_tindakan = bukti_tindakan;
@@ -1532,11 +1831,12 @@ exports.updateTindakLanjut = async (req, res) => {
     if (laporan.status === 'PENDING_APPROVAL' && !laporan.first_submitted_at) {
       await recordInitialSubmitIfNeeded(laporan, {
         oldStatus: laporan.status,
-        LaporanHistory
+        LaporanHistory,
+        transaction
       });
     }
 
-    await laporan.save();
+    await laporan.save({ transaction });
 
     await createHistory({
       id_laporan: laporan.id_laporan,
@@ -1544,10 +1844,14 @@ exports.updateTindakLanjut = async (req, res) => {
       activity_type: 'UPDATE_TINDAK_LANJUT',
       description: 'PIC memperbarui keterangan/bukti tindak lanjut',
       new_value: {
-        keterangan_tindakan: laporan.keterangan_tindakan,
+        id_nik: actorId,
+        keterangan_tindakan: keterangan_tindakan !== undefined ? String(keterangan_tindakan).trim() : laporan.keterangan_tindakan,
         bukti_tindakan: laporan.bukti_tindakan
-      }
+      },
+      transaction
     });
+
+    await transaction.commit();
 
     // [MODIFIKASI] Notifikasi pembaruan tindak lanjut ke Pelapor dan PIC terkait
     try {
@@ -1587,6 +1891,9 @@ exports.updateTindakLanjut = async (req, res) => {
       data: laporan
     });
   } catch (error) {
+    if (!transaction.finished) {
+      await transaction.rollback();
+    }
     console.error('Error updateTindakLanjut:', error);
     return res.status(500).json({
       status: 'error',
@@ -1766,6 +2073,9 @@ exports.updateLaporan = async (req, res) => {
     const updatedItem = await Laporan.findByPk(id, {
       include: getLaporanIncludes(),
       order: [
+        [{ model: DetailTindakan, as: 'detail_tindakan' }, 'urutan', 'ASC'],
+        [{ model: DetailTindakan, as: 'detail_tindakan' }, 'created_at', 'ASC'],
+        [{ model: LaporanKeterangan, as: 'keterangan_pics' }, 'created_at', 'ASC'],
         [{ model: Evidence, as: 'evidence' }, 'created_at', 'ASC'],
         [{ model: LaporanHistory, as: 'history' }, 'created_at', 'DESC']
       ]
