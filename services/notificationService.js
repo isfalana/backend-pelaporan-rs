@@ -74,6 +74,34 @@ const sendNotification = async ({ id_nik_list, id_laporan, title, body, type = '
         type: String(type || ''),
         click_action: 'FLUTTER_NOTIFICATION_CLICK'
       },
+      // [MODIFIKASI] Payload Android & iOS berprioritas tinggi dengan channel & suara sistem (gaya WhatsApp)
+      android: {
+        priority: 'high',
+        notification: {
+          channelId: 'lapor_permata_high_channel',
+          sound: 'default',
+          priority: 'max',
+          defaultSound: true,
+          defaultVibrateTimings: true,
+          visibility: 'public',
+          color: '#8C3DD8',
+          icon: 'ic_stat_notification',
+          clickAction: 'FLUTTER_NOTIFICATION_CLICK'
+        }
+      },
+      apns: {
+        headers: {
+          'apns-priority': '10'
+        },
+        payload: {
+          aps: {
+            alert: { title, body },
+            sound: 'default',
+            badge: 1,
+            'content-available': 1
+          }
+        }
+      },
       webpush: {
         notification: {
           title,
@@ -86,6 +114,15 @@ const sendNotification = async ({ id_nik_list, id_laporan, title, body, type = '
     console.log(
       `[NotificationService] FCM Berhasil: ${response.successCount}, Gagal: ${response.failureCount}`
     );
+
+    if (response.failureCount > 0) {
+      const errorCodes = response.responses
+        .map(result => result.error?.code)
+        .filter(Boolean);
+      if (errorCodes.length) {
+        console.warn('[NotificationService] Detail error FCM:', [...new Set(errorCodes)].join(', '));
+      }
+    }
 
     // Nonaktifkan token yang sudah kadaluwarsa/tidak valid
     const invalidTokens = [];
