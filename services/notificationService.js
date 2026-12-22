@@ -40,7 +40,12 @@ const sendNotification = async ({ id_nik_list, id_laporan, title, body, type = '
     await Notification.bulkCreate(recordsToInsert);
 
     // 2. Kirim FCM Push Notification jika Firebase Admin aktif
-    if (!admin?.messaging) return;
+    if (!admin?.messaging) {
+      console.warn(
+        '[NotificationService] FCM dilewati: Firebase Admin belum aktif (pastikan serviceAccountKey.json ada di server & container sudah di-rebuild).'
+      );
+      return;
+    }
 
     const fcmRecords = await UserFcmToken.findAll({
       where: {
@@ -61,7 +66,13 @@ const sendNotification = async ({ id_nik_list, id_laporan, title, body, type = '
       )
     ];
 
-    if (!tokens.length) return;
+    if (!tokens.length) {
+      console.log(
+        '[NotificationService] Tidak ada token FCM aktif untuk NIK:',
+        uniqueNiks.join(', ')
+      );
+      return;
+    }
 
     const response = await admin.messaging().sendEachForMulticast({
       tokens,
@@ -70,6 +81,8 @@ const sendNotification = async ({ id_nik_list, id_laporan, title, body, type = '
         body
       },
       data: {
+        title: String(title || ''),
+        body: String(body || ''),
         id_laporan: String(id_laporan || ''),
         type: String(type || ''),
         click_action: 'FLUTTER_NOTIFICATION_CLICK'
@@ -81,7 +94,6 @@ const sendNotification = async ({ id_nik_list, id_laporan, title, body, type = '
           channelId: 'lapor_permata_high_channel',
           sound: 'default',
           priority: 'max',
-          defaultSound: true,
           defaultVibrateTimings: true,
           visibility: 'public',
           color: '#8C3DD8',
@@ -116,11 +128,11 @@ const sendNotification = async ({ id_nik_list, id_laporan, title, body, type = '
     );
 
     if (response.failureCount > 0) {
-      const errorCodes = response.responses
-        .map(result => result.error?.code)
-        .filter(Boolean);
-      if (errorCodes.length) {
-        console.warn('[NotificationService] Detail error FCM:', [...new Set(errorCodes)].join(', '));
+      const errorDetails = response.responses
+        .filter(result => !result.success && result.error)
+        .map(result => `${result.error.code || 'UNKNOWN'}: ${result.error.message || ''}`);
+      if (errorDetails.length) {
+        console.warn('[NotificationService] Detail error FCM:', [...new Set(errorDetails)].join(' | '));
       }
     }
 
