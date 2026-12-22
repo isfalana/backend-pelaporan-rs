@@ -2,7 +2,7 @@
 
 module.exports = (sequelize, DataTypes) => {
   const UserFcmToken = sequelize.define('UserFcmToken', {
-    id: {
+    id_fcm: {
       type: DataTypes.UUID,
       allowNull: false,
       primaryKey: true,
