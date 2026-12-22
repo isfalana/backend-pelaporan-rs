@@ -34,13 +34,13 @@ services:
       # [MODIFIKASI] Gunakan bind mount ./storage agar file evidence tersimpan langsung di folder storage lokal backend
       - ./storage:/app/storage
 
-    cloudflared:
-      image: cloudflare/cloudflared:latest
-      container_name: rs_permata_cloudflared
-      restart: unless-stopped
-      command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
-      depends_on:
-        - backend-api
+  # cloudflared:
+  #   image: cloudflare/cloudflared:latest
+  #   container_name: rs_permata_cloudflared
+  #   restart: unless-stopped
+  #   command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+  #   depends_on:
+  #     - backend-api
 
 volumes:
   postgres_data:
