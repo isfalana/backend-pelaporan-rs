@@ -17,7 +17,6 @@ const {
   createUser,
   updateUser,
   deleteUser,
-  getTindakLanjuts,
   getPrioritas,
   getTemplates,
   createTemplate,
@@ -51,8 +50,7 @@ router.post('/users', authMiddleware, createUser);
 router.put('/users/:id', authMiddleware, updateUser);
 router.delete('/users/:id', authMiddleware, deleteUser);
 
-// [MODIFIKASI] Master Tindak Lanjut & Prioritas
-router.get('/tindak-lanjuts', getTindakLanjuts);
+// [MODIFIKASI] Master Prioritas
 router.get('/prioritas', getPrioritas);
 
 // [MODIFIKASI] Master Template Tindakan

@@ -80,8 +80,8 @@ const sendH1DeadlineReminders = async ({ now = new Date() } = {}) => {
       await sendNotification({
         id_nik_list: pendingNiks,
         id_laporan: report.id_laporan,
-        title: `Pengingat Deadline (H-1): ${report.nomor_laporan}`,
-        body: `Laporan "${report.perihal || report.nomor_laporan}" memiliki batas waktu besok (${deadlineDisplay}). Mohon segera ditindaklanjuti sebelum melewati deadline.`,
+        title: `Pengingat Tenggat Penyelesaian (H-1): ${report.nomor_laporan}`,
+        body: `Laporan "${report.perihal || report.nomor_laporan}" memiliki tenggat penyelesaian besok (${deadlineDisplay}). Mohon segera ditindaklanjuti sebelum melewati tenggat penyelesaian.`,
         type: 'DEADLINE_REMINDER'
       });
 

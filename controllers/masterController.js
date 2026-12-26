@@ -2,7 +2,7 @@
 
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-const {Unit, Kategori, Role, Users, TindakLanjut, Prioritas, TemplateTindakan, TemplateTindakanDetail, sequelize} = require('../models');
+const {Unit, Kategori, Role, Users, Prioritas, TemplateTindakan, TemplateTindakanDetail, sequelize} = require('../models');
 
 // GET UNITS
 exports.getUnits = async (req, res) => {
@@ -99,26 +99,6 @@ exports.getUsers = async (req, res) => {
     return res.status(500).json({
       status: 'error',
       message: 'Gagal mengambil data pengguna'
-    });
-  }
-};
-
-// GET TINDAK LANJUT
-exports.getTindakLanjuts = async (req, res) => {
-  try {
-    const list = await TindakLanjut.findAll({
-      order: [['id_tindak_lanjut', 'ASC']]
-    });
-
-    return res.status(200).json({
-      status: 'success',
-      data: list
-    });
-  } catch (error) {
-    console.error('Error mengambil tindak lanjut:', error);
-    return res.status(500).json({
-      status: 'error',
-      message: 'Gagal mengambil data tindak lanjut'
     });
   }
 };

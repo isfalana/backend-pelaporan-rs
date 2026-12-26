@@ -182,40 +182,6 @@ module.exports = {
     );
 
     // ==========================================
-    // 5. DATA MASTER TINDAK LANJUT
-    // ==========================================
-    await queryInterface.bulkInsert(
-      'tindak_lanjut',
-      [
-        {
-          id_tindak_lanjut: 'TL-01',
-          nama_tindak_lanjut: 'Pemeriksaan',
-          deskripsi: 'Melakukan pemeriksaan permasalahan',
-          is_active: true,
-          created_at: now,
-          updated_at: now
-        },
-        {
-          id_tindak_lanjut: 'TL-02',
-          nama_tindak_lanjut: 'Perbaikan',
-          deskripsi: 'Melakukan perbaikan permasalahan',
-          is_active: true,
-          created_at: now,
-          updated_at: now
-        },
-        {
-          id_tindak_lanjut: 'TL-03',
-          nama_tindak_lanjut: 'Evaluasi',
-          deskripsi: 'Melakukan evaluasi hasil tindakan',
-          is_active: true,
-          created_at: now,
-          updated_at: now
-        }
-      ],
-      { ignoreDuplicates: true }
-    );
-
-    // ==========================================
     // 6. DATA USERS ([MODIFIKASI] Referensi UNIT-01..03 dan ROLE-01..02)
     // ==========================================
     const passwordHash = await bcrypt.hash('123456', 10);
@@ -388,13 +354,6 @@ module.exports = {
       'users',
       {
         id_nik: ['NIK-001', 'NIK-002', 'NIK-003', 'NIK-004']
-      }
-    );
-
-    await queryInterface.bulkDelete(
-      'tindak_lanjut',
-      {
-        id_tindak_lanjut: ['TL-01', 'TL-02', 'TL-03']
       }
     );
 
