@@ -121,7 +121,7 @@ const updateLaporanProgress = async (id_laporan, transaction) => {
         transaction
       });
       if (lateResult.recorded && lateResult.is_terlambat) {
-        statusDesc = 'Status laporan berubah otomatis menjadi Menunggu Approval (Terlambat melewati deadline)';
+        statusDesc = 'Status laporan berubah otomatis menjadi Menunggu Approval (Terlambat melewati tenggat penyelesaian)';
       }
     }
 

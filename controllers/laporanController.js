@@ -14,7 +14,6 @@ const {
   Kategori,
   Prioritas,
   Evidence,
-  UserFcmToken,
   sequelize
 } = require('../models');
 
